@@ -57,6 +57,10 @@
                         <svg id="spinnerProducts" class="animate-spin h-4 w-4 text-white hidden" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
                     </button>
 
+                    <select id="productFilter" onchange="renderProducts()" disabled class="w-full mb-2 rounded-md border border-gray-300 bg-white p-1.5 text-xs text-gray-700">
+                        <option value="__all">Filter produk (muat daftar dahulu)</option>
+                    </select>
+
                     <div class="flex items-center justify-between mb-1">
                         <label class="flex items-center gap-2 text-xs text-gray-600">
                             <input type="checkbox" id="selectAllProducts" onchange="toggleSelectAllProducts(this)" disabled>
@@ -195,7 +199,6 @@
             const creds = getCredentials();
             const btn = document.getElementById('btnLoadProducts');
             const spinner = document.getElementById('spinnerProducts');
-            const checklist = document.getElementById('productChecklist');
             const selectAll = document.getElementById('selectAllProducts');
 
             btn.disabled = true; spinner.classList.remove('hidden'); selectAll.disabled = true;
@@ -233,7 +236,9 @@
                                 allProducts.push({
                                     id: p.product_id || p.id || "",
                                     name: p.name,
-                                    sku: p.sku
+                                    sku: p.sku,
+                                    tags: (Array.isArray(p.tags) ? p.tags : []).map(t => typeof t === 'string' ? t : (t && t.name) || '').filter(Boolean),
+                                    type: p.product_type || ''
                                 });
                             }
                         });
@@ -244,30 +249,9 @@
                 }
 
                 allProducts.sort((a, b) => a.name.localeCompare(b.name));
-                checklist.innerHTML = '';
-                allProducts.forEach(p => {
-                    const row = document.createElement('label');
-                    row.className = 'flex items-center gap-2 py-1 px-1 hover:bg-gray-50 rounded cursor-pointer text-gray-800';
-
-                    const cb = document.createElement('input');
-                    cb.type = 'checkbox';
-                    cb.className = 'product-check';
-                    cb.dataset.sku = p.sku;
-                    cb.dataset.id = p.id || '';
-                    cb.dataset.name = p.name || '';
-                    cb.addEventListener('change', updateSelectedCount);
-
-                    const span = document.createElement('span');
-                    span.textContent = `${p.name} (SKU: ${p.sku})`;
-
-                    row.appendChild(cb);
-                    row.appendChild(span);
-                    checklist.appendChild(row);
-                });
-
-                selectAll.disabled = false;
-                selectAll.checked = false;
-                updateSelectedCount();
+                loadedProducts = allProducts;
+                setupProductFilter();
+                renderProducts();
                 log(`Selesai! ${allProducts.length} produk dimuat.`, "highlight");
 
             } catch (error) {
@@ -275,6 +259,69 @@
             } finally {
                 btn.disabled = false; spinner.classList.add('hidden');
             }
+        }
+
+        // --- FILTER PRODUK ---
+        // "Alcohol Beverages" = semua product type Cocktail (ejaan "Coctail" juga dikenali)
+        // + semua product type yang mengandung "wine"
+        // + beer/wine di dalam product type Beverage (tag atau nama mengandung "beer"/"wine").
+        // Filter lain di dropdown: per tag / product_type.
+        const isAlcohol = p => /coc+k?tail|wine/i.test(p.type)
+            || (/^beverages?$/i.test(p.type) && [...p.tags, p.name || ''].some(s => /beer|wine/i.test(s)));
+        let loadedProducts = [];
+        const productLabels = p => p.type ? [...p.tags, p.type] : p.tags;
+        const matchesFilter = (p, f) => f === '__all'
+            || (f === '__alcohol' ? isAlcohol(p) : productLabels(p).includes(f));
+
+        function setupProductFilter() {
+            const sel = document.getElementById('productFilter');
+            const count = f => loadedProducts.filter(p => matchesFilter(p, f)).length;
+            const hasAlcohol = count('__alcohol') > 0;
+            const labels = [...new Set(loadedProducts.flatMap(productLabels))].sort((a, b) => a.localeCompare(b));
+            const opts = [['__all', 'Semua produk']];
+            if (hasAlcohol) opts.push(['__alcohol', 'Alcohol Beverages (Cocktail + Beer + Wine)']);
+            labels.forEach(l => opts.push([l, l]));
+            sel.innerHTML = '';
+            opts.forEach(([v, t]) => sel.add(new Option(`${t} (${count(v)})`, v)));
+            sel.value = hasAlcohol ? '__alcohol' : '__all';
+            sel.disabled = false;
+            if (!hasAlcohol) {
+                const types = [...new Set(loadedProducts.map(p => p.type).filter(Boolean))];
+                log(`Tidak ada produk Cocktail/Beer/Wine terdeteksi (product_type ditemukan: ${types.join(', ') || 'tidak ada'}). Menampilkan semua produk; pilih filter manual.`, "error");
+            }
+        }
+
+        function renderProducts() {
+            const f = document.getElementById('productFilter').value;
+            const checklist = document.getElementById('productChecklist');
+            const selectAll = document.getElementById('selectAllProducts');
+            const shown = loadedProducts.filter(p => matchesFilter(p, f));
+
+            checklist.innerHTML = '';
+            shown.forEach(p => {
+                const row = document.createElement('label');
+                row.className = 'flex items-center gap-2 py-1 px-1 hover:bg-gray-50 rounded cursor-pointer text-gray-800';
+
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.className = 'product-check';
+                cb.dataset.sku = p.sku;
+                cb.dataset.id = p.id || '';
+                cb.dataset.name = p.name || '';
+                cb.addEventListener('change', updateSelectedCount);
+
+                const span = document.createElement('span');
+                span.textContent = `${p.name} (SKU: ${p.sku})`;
+
+                row.appendChild(cb);
+                row.appendChild(span);
+                checklist.appendChild(row);
+            });
+            if (!shown.length) checklist.textContent = '-- Tidak ada produk untuk filter ini --';
+
+            selectAll.disabled = !shown.length;
+            selectAll.checked = false;
+            updateSelectedCount();
         }
 
         function updateSelectedCount() {

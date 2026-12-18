@@ -45,7 +45,7 @@ router.post('/products', async (req, res) => {
         const response = await axios.post(`${baseUrl}/api/v2/GetProducts`, new URLSearchParams({
             page: page,
             page_size: 100,
-            includes: 'OrderDetails' // Jika diperlukan
+            includes: 'Tags' // dibutuhkan frontend untuk filter produk (tags)
         }), {
             headers: {
                 'Authorization': `Bearer ${access_token}`,
