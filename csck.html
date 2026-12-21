@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Laporan CSCK-5 (Pemasukan tspoonlab, Pengeluaran iSeller)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+    <script src="csck-core.js"></script>
+    <style>
+        h1 { font-size: 1.5rem; line-height: 2rem; }      /* 24px */
+        h2 { font-size: 1.125rem; line-height: 1.75rem; } /* 18px: judul seksi lebih besar dari isi (12-14px) */
+        .log-area::-webkit-scrollbar { width: 8px; }
+        .log-area::-webkit-scrollbar-track { background: #f1f1f1; }
+        .log-area::-webkit-scrollbar-thumb { background: #888; border-radius: 4px; }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen p-6 font-sans">
+<div class="max-w-5xl mx-auto space-y-5">
+
+    <div class="bg-indigo-600 p-6 text-white rounded-xl shadow flex justify-between items-center">
+        <div>
+            <h1 class="text-2xl font-bold">Laporan CSCK-5</h1>
+            <p class="text-indigo-100 text-sm mt-1">Pemasukan dari tspoonlab, Pengeluaran dari iSeller. Hasil mengikuti template Excel Anda.</p>
+        </div>
+        <a href="index.html" class="text-xs text-indigo-100 underline">Cek Penjualan</a>
+    </div>
+
+    <!-- 1. Template -->
+    <section class="bg-white rounded-xl shadow p-5">
+        <h2 class="font-semibold text-gray-700 mb-2">1. Template CSCK-5</h2>
+        <p class="text-xs text-gray-500 mb-2">Unggah file template (.xlsx) Anda. File diproses di browser ini saja dan tidak dikirim ke server.</p>
+        <input type="file" id="templateFile" accept=".xlsx" class="text-sm">
+        <p id="templateInfo" class="text-xs text-gray-500 mt-2"></p>
+    </section>
+
+    <!-- 2. Periode + akses -->
+    <section class="bg-white rounded-xl shadow p-5 grid md:grid-cols-3 gap-5">
+        <div>
+            <h2 class="font-semibold text-gray-700 mb-2">2. Periode</h2>
+            <label class="block text-xs text-gray-600">Tanggal mulai</label>
+            <input type="date" id="startDate" class="mb-2 block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+            <label class="block text-xs text-gray-600">Tanggal akhir</label>
+            <input type="date" id="endDate" class="block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+            <p class="text-[11px] text-gray-500 mt-2">Baris "Saldo Awal" dibuat bertanggal sehari sebelum tanggal mulai.</p>
+        </div>
+        <div>
+            <h2 class="font-semibold text-gray-700 mb-2">3a. iSeller (Pengeluaran)</h2>
+            <input type="text" id="isClientId" placeholder="Client ID" autocomplete="off" class="mb-2 block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+            <input type="password" id="isClientSecret" placeholder="Client Secret" autocomplete="off" class="mb-2 block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+            <input type="text" id="isStoreUrl" placeholder="https://namatoko.isellershop.com" autocomplete="off" class="block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+        </div>
+        <div>
+            <h2 class="font-semibold text-gray-700 mb-2">3b. tspoonlab (Pemasukan)</h2>
+            <input type="email" id="tsEmail" placeholder="Email tspoonlab" autocomplete="off" class="mb-2 block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+            <input type="password" id="tsPassword" placeholder="Password tspoonlab" autocomplete="off" class="block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+            <p class="text-[11px] text-gray-500 mt-2">Kredensial hanya dipakai untuk permintaan ini dan tidak disimpan. Kosongkan satu sisi untuk melewatinya.</p>
+        </div>
+        <div class="md:col-span-3">
+            <button id="btnFetch" class="w-full bg-yellow-500 hover:bg-yellow-600 text-white text-sm font-bold py-2 px-4 rounded disabled:opacity-50">Ambil Data (tspoonlab + iSeller)</button>
+        </div>
+    </section>
+
+    <!-- 4. Pencocokan -->
+    <section id="mapSection" class="bg-white rounded-xl shadow p-5 hidden space-y-6">
+        <div>
+            <h2 class="font-semibold text-gray-700 mb-1">4a. Saldo Awal &amp; produk iSeller per sheet</h2>
+            <p class="text-xs text-gray-500 mb-2">Saldo Awal dalam botol. Kolom iSeller berisi <code>SKU=faktor</code> dipisah koma; faktor = botol per item terjual (1 gelas 150 ml dari botol 750 ml = 0.2). Isi otomatis hanyalah saran, tolong periksa.</p>
+            <div class="overflow-x-auto"><table class="w-full text-xs border" id="sheetTable"></table></div>
+        </div>
+        <div id="articleBlock" class="hidden">
+            <h2 class="font-semibold text-gray-700 mb-1">4b. Pembelian tspoonlab diterima pada periode</h2>
+            <p class="text-xs text-gray-500 mb-2">Pilih sheet tujuan tiap artikel. "Botol / satuan" mengubah satuan artikel tspoonlab (mis. liter) menjadi botol.</p>
+            <div class="overflow-x-auto"><table class="w-full text-xs border" id="articleTable"></table></div>
+        </div>
+    </section>
+
+    <section class="bg-white rounded-xl shadow p-5">
+        <button id="btnBuild" disabled class="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold py-2 px-4 rounded disabled:opacity-50">Buat Excel CSCK-5</button>
+    </section>
+
+    <section class="bg-gray-900 rounded-xl shadow p-4">
+        <div id="logArea" class="log-area text-green-400 font-mono text-xs overflow-y-auto h-72 whitespace-pre-wrap leading-tight">Unggah template, isi periode dan akses, lalu klik Ambil Data.</div>
+    </section>
+</div>
+
+<script>
+    const LOCAL_SERVER = window.location.protocol === "file:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+        ? "http://localhost:3000"
+        : "/api";
+    const $ = id => document.getElementById(id);
+    const MAP_KEY = 'csck-map-v1'; // hanya pencocokan produk; tanpa kredensial
+    const S = { templateBuf: null, infos: [], rows: {}, tspoon: null, sales: null, names: {}, artRows: [] };
+
+    // ---------- util ----------
+    function log(msg, type = 'info') {
+        const d = document.createElement('div');
+        d.className = type === 'error' ? 'text-red-400' : type === 'highlight' ? 'text-cyan-300 font-bold' : type === 'warn' ? 'text-yellow-300' : 'text-green-400';
+        d.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+        $('logArea').appendChild(d); $('logArea').scrollTop = $('logArea').scrollHeight;
+    }
+    function el(tag, props = {}, ...kids) {
+        const e = Object.assign(document.createElement(tag), props);
+        kids.forEach(k => e.append(k));
+        return e;
+    }
+    async function post(path, body) {
+        const r = await fetch(LOCAL_SERVER + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        let data = null; try { data = await r.json(); } catch (_) { /* body kosong */ }
+        if (!r.ok) throw new Error((data && (data.error_description || data.error || data.message)) || `HTTP ${r.status} dari ${path}`);
+        return data;
+    }
+    async function mapLimit(items, limit, fn) {
+        const out = new Array(items.length); let next = 0;
+        await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+            while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); }
+        }));
+        return out;
+    }
+    const loadSaved = () => { try { return JSON.parse(localStorage.getItem(MAP_KEY)) || { sku: {}, art: {} }; } catch (_) { return { sku: {}, art: {} }; } };
+    const th = (...t) => el('tr', { className: 'bg-gray-100 text-left' }, ...t.map(x => el('th', { className: 'p-2 border', textContent: x })));
+    const td = (...k) => { const c = el('td', { className: 'p-2 border align-top' }); k.forEach(x => c.append(x)); return c; };
+
+    // default periode: 1 Januari tahun ini s/d hari ini
+    (function () {
+        const t = new Date();
+        $('startDate').value = `${t.getFullYear()}-01-01`;
+        $('endDate').value = t.toISOString().slice(0, 10);
+    })();
+
+    // ---------- 1. template ----------
+    $('templateFile').addEventListener('change', async e => {
+        const f = e.target.files[0]; if (!f) return;
+        try {
+            const buf = new Uint8Array(await f.arrayBuffer()); // ExcelJS macet di browser bila diberi ArrayBuffer mentah
+            const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf.slice());
+            const infos = wb.worksheets.map(CSCK.readSheetInfo);
+            const bad = infos.filter(i => !i.hdrRow).map(i => i.name);
+            if (bad.length) throw new Error(`Sheet tanpa baris header "Tanggal": ${bad.join(', ')}`);
+            S.templateBuf = buf; S.infos = infos;
+            $('templateInfo').textContent = `${infos.length} sheet terbaca: ${infos.map(i => i.name).join(', ')}`;
+            renderSheetTable(); $('mapSection').classList.remove('hidden'); $('btnBuild').disabled = false;
+            log(`Template dimuat: ${infos.length} sheet.`, 'highlight');
+        } catch (err) { S.templateBuf = null; $('templateInfo').textContent = ''; log(`Template tidak bisa dibaca: ${err.message}`, 'error'); }
+    });
+
+    function renderSheetTable() {
+        const saved = loadSaved();
+        const tbl = $('sheetTable'); tbl.innerHTML = ''; S.rows = {};
+        tbl.append(th('Sheet', 'Saldo Awal (botol)', 'iSeller: SKU=faktor', 'Nama produk iSeller'));
+        for (const info of S.infos) {
+            const saldo = el('input', { type: 'number', step: 'any', value: '0', className: 'w-24 border rounded p-1' });
+            const sku = el('input', { type: 'text', value: saved.sku[info.name] || '', placeholder: 'contoh: abc123=1, abc124=0.2', className: 'w-full border rounded p-1 font-mono' });
+            const hint = el('span', { className: 'text-gray-500' });
+            sku.addEventListener('input', () => updateHint(info.name));
+            S.rows[info.name] = { saldo, sku, hint, touched: !!saved.sku[info.name] };
+            sku.addEventListener('input', () => { S.rows[info.name].touched = true; });
+            tbl.append(el('tr', {}, td(el('div', { className: 'font-medium', textContent: info.name }), el('div', { className: 'text-gray-400', textContent: [info.merek, info.isi].filter(Boolean).join(' · ') })), td(saldo), td(sku), td(hint)));
+        }
+    }
+    function updateHint(sheet) {
+        const r = S.rows[sheet];
+        try { r.hint.textContent = CSCK.parseSkuSpec(r.sku.value).map(s => S.names[s.sku] || '(SKU tidak dikenal)').join(' | '); r.hint.className = 'text-gray-500'; }
+        catch (e) { r.hint.textContent = e.message; r.hint.className = 'text-red-500'; }
+    }
+
+    // ---------- 3. ambil data ----------
+    async function fetchTspoon(start, end) {
+        const email = $('tsEmail').value.trim(), password = $('tsPassword').value;
+        log('tspoonlab: login...');
+        const { token } = await post('/tspoon/login', { email, password });
+
+        const list = [];
+        for (let startRow = 0, page = 0; page < 200; page++, startRow += 100) {
+            const rows = await post('/tspoon/get', { token, path: 'listOrdersPagedExt', params: { start: startRow, rows: 100 } });
+            if (!Array.isArray(rows) || !rows.length) break;
+            list.push(...rows);
+            if (rows.length < 100) break;
+        }
+        const idx = (y, m) => y * 12 + (m - 1);
+        const [sy, sm] = start.split('-').map(Number), [ey, em] = end.split('-').map(Number);
+        const lo = idx(sy, sm) - 2, hi = idx(ey, em); // pesanan bisa diterima 1-2 bulan setelah dipesan
+        const inWindow = list.filter(o => idx(o.year, o.month) >= lo && idx(o.year, o.month) <= hi);
+        log(`tspoonlab: ${list.length} pesanan total, ${inWindow.length} dalam jendela periode. Mengambil detail...`);
+
+        let done = 0;
+        const orders = (await mapLimit(inWindow, 4, async o => {
+            const d = await post('/tspoon/get', { token, path: `order/${o.id}` });
+            if (++done % 10 === 0) log(`  detail pesanan ${done}/${inWindow.length}`);
+            return d;
+        })).filter(Boolean);
+
+        const vendorIds = [...new Set(orders.flatMap(o => (o.listComandes || []).filter(p => p.status === 2).map(p => p.idVendor)).filter(Boolean))];
+        log(`tspoonlab: mengambil ${vendorIds.length} pemasok untuk nama artikel & kemasan...`);
+        const articles = {};
+        await mapLimit(vendorIds, 4, async id => {
+            const v = await post('/tspoon/get', { token, path: `vendor/${id}` });
+            if (!v) return;
+            for (const c of v.listComponent || []) articles[c.id] = { descr: c.descr, unit: c.unit, listFormat: c.listFormat || [], vendorName: v.descr };
+            for (const c of v.listOther || []) articles[c.id] = { descr: c.descr, unit: '', listFormat: [], vendorName: v.descr };
+        });
+
+        const { lines, notes } = CSCK.collectReceipts(orders, articles, { start, end });
+        log(`tspoonlab: ${lines.length} baris pembelian diterima pada periode.`, 'highlight');
+        if (notes.pending) log(`  ${notes.pending} pembelian/baris belum diterima dilewati.`, 'warn');
+        if (notes.approxDate) log(`  ${notes.approxDate} baris memakai tanggal PESANAN karena tanggal terima tidak terbaca. Periksa!`, 'warn');
+        if (notes.unknownFormat) log(`  ${notes.unknownFormat} baris dengan format kemasan tidak dikenal; jumlah diambil apa adanya.`, 'warn');
+        if (notes.unknownArticle) log(`  ${notes.unknownArticle} baris dengan artikel tidak dikenal.`, 'warn');
+        S.tspoon = { lines, articles };
+        renderArticleTable();
+    }
+
+    async function fetchISeller(start, end) {
+        const creds = { client_id: $('isClientId').value.trim(), client_secret: $('isClientSecret').value, store_url: $('isStoreUrl').value.trim() };
+        log('iSeller: minta token...');
+        const auth = await post('/auth', { client_id: creds.client_id, client_secret: creds.client_secret });
+        if (!auth || !auth.access_token) throw new Error('iSeller: token tidak diterima');
+
+        const sales = {}, names = {};
+        let page = 1, hasNext = true, nOrders = 0, skipped = 0;
+        while (hasNext) {
+            log(`iSeller: orders halaman ${page}...`);
+            const data = await post('/orders', {
+                store_url: creds.store_url, access_token: auth.access_token, time_zone: 8, page, page_size: 100,
+                includes: 'OrderDetails', payment_status: 'paid', status: 'completed',
+                created_after: `${start}T00:00:00`, created_before: `${end}T23:59:59`
+            });
+            for (const order of (data && data.orders) || []) {
+                nOrders++;
+                for (const item of order.order_details || []) if (!CSCK.addSale(sales, names, order, item)) skipped++;
+            }
+            hasNext = !!(data && data.has_next_item);
+            if (hasNext) page++;
+        }
+        log(`iSeller: ${nOrders} order, ${Object.keys(sales).length} SKU terjual.`, 'highlight');
+        if (skipped) log(`  ${skipped} item order tanpa SKU/tanggal dilewati.`, 'warn');
+        S.sales = sales; S.names = names;
+        suggestSkus();
+    }
+
+    function suggestSkus() {
+        let n = 0;
+        for (const info of S.infos) {
+            const r = S.rows[info.name];
+            if (!r.touched) {
+                const hits = Object.entries(S.names).filter(([, name]) => CSCK.matchScore(info, name) >= 0.5).map(([sku]) => `${sku}=1`);
+                r.sku.value = hits.join(', '); if (hits.length) n++;
+            }
+            updateHint(info.name);
+        }
+        log(`iSeller: saran SKU terisi untuk ${n} sheet (periksa & atur faktor gelas/cocktail).`);
+    }
+
+    $('btnFetch').addEventListener('click', async () => {
+        if (!S.templateBuf) return log('Unggah template dulu.', 'error');
+        const start = $('startDate').value, end = $('endDate').value;
+        if (!start || !end || start > end) return log('Periode tidak valid.', 'error');
+        const wantTs = $('tsEmail').value.trim() && $('tsPassword').value, wantIs = $('isClientId').value.trim() && $('isClientSecret').value && $('isStoreUrl').value.trim();
+        if (!wantTs && !wantIs) return log('Isi kredensial tspoonlab dan/atau iSeller.', 'error');
+        $('btnFetch').disabled = true;
+        try {
+            if (wantTs) await fetchTspoon(start, end).catch(e => log(`tspoonlab GAGAL: ${e.message}`, 'error')); else log('tspoonlab dilewati (kredensial kosong).', 'warn');
+            if (wantIs) await fetchISeller(start, end).catch(e => log(`iSeller GAGAL: ${e.message}`, 'error')); else log('iSeller dilewati (kredensial kosong).', 'warn');
+        } finally { $('btnFetch').disabled = false; }
+    });
+
+    // ---------- 4b. artikel tspoonlab -> sheet ----------
+    function renderArticleTable() {
+        const saved = loadSaved();
+        const summary = CSCK.summarizeArticles(S.tspoon.lines, S.tspoon.articles);
+        const tbl = $('articleTable'); tbl.innerHTML = ''; S.artRows = [];
+        $('articleBlock').classList.toggle('hidden', !summary.length);
+        tbl.append(th('Pemasok', 'Artikel', 'Diterima', 'Sheet tujuan', 'Botol / satuan'));
+        for (const a of summary) {
+            const sv = saved.art[a.id];
+            const sheet = sv ? sv.sheet : (CSCK.bestSheet(a.name, S.infos) || '');
+            const sel = el('select', { className: 'border rounded p-1 max-w-[16rem]' }, el('option', { value: '', textContent: '(abaikan)' }),
+                ...S.infos.map(i => el('option', { value: i.name, textContent: i.name })));
+            sel.value = sheet;
+            const factor = el('input', { type: 'number', step: 'any', min: '0', className: 'w-24 border rounded p-1' });
+            const guess = () => { const i = S.infos.find(x => x.name === sel.value); return Math.round(CSCK.guessBottlesPerUnit(a.unit, i && i.isiMl) * 1e6) / 1e6; };
+            const row = { id: a.id, sel, factor, touched: !!sv };
+            factor.value = sv ? sv.factor : guess();
+            factor.addEventListener('input', () => { row.touched = true; });
+            sel.addEventListener('change', () => { if (!row.touched) factor.value = guess(); });
+            S.artRows.push(row);
+            tbl.append(el('tr', {}, td(document.createTextNode(a.vendor)), td(document.createTextNode(a.name)),
+                td(document.createTextNode(`${a.totalUnits} ${a.unit || '(satuan?)'} (${a.count}x)`)), td(sel), td(factor)));
+        }
+        if (!summary.length) log('Tidak ada pembelian diterima pada periode ini.', 'warn');
+    }
+
+    // ---------- 5. buat Excel ----------
+    $('btnBuild').addEventListener('click', async () => {
+        try {
+            const start = $('startDate').value, end = $('endDate').value;
+            if (!start || !end || start > end) throw new Error('Periode tidak valid.');
+            const artMap = {};
+            S.artRows.forEach(r => { if (r.sel.value) artMap[r.id] = { sheet: r.sel.value, factor: Number(r.factor.value) || 0 }; });
+            const lines = S.tspoon ? S.tspoon.lines : [];
+            if (!S.tspoon) log('Data tspoonlab belum diambil: kolom Pemasukan akan kosong.', 'warn');
+            if (!S.sales) log('Data iSeller belum diambil: kolom Pengeluaran akan kosong.', 'warn');
+
+            const plan = { start, end, sheets: {} }, prev = loadSaved(), saved = { sku: { ...prev.sku }, art: { ...prev.art } };
+            for (const info of S.infos) {
+                const r = S.rows[info.name];
+                let spec;
+                try { spec = CSCK.parseSkuSpec(r.sku.value); } catch (e) { throw new Error(`Sheet "${info.name}": ${e.message}`); }
+                const missing = spec.filter(s => S.sales && !S.sales[s.sku]).map(s => s.sku);
+                if (missing.length) log(`  "${info.name}": SKU tanpa penjualan pada periode: ${missing.join(', ')}`, 'warn');
+                if (r.sku.value.trim()) saved.sku[info.name] = r.sku.value.trim(); else delete saved.sku[info.name];
+                plan.sheets[info.name] = {
+                    saldoAwal: Number(r.saldo.value) || 0,
+                    sales: CSCK.salesForSheet(S.sales || {}, spec),
+                    purchases: CSCK.purchasesForSheet(lines, artMap, info.name)
+                };
+            }
+            Object.assign(saved.art, artMap);
+            try { localStorage.setItem(MAP_KEY, JSON.stringify(saved)); } catch (_) { /* penyimpanan penuh/dimatikan: abaikan */ }
+
+            const wb = new ExcelJS.Workbook(); await wb.xlsx.load(S.templateBuf.slice());
+            const reports = CSCK.fillWorkbook(wb, plan);
+            for (const r of reports) {
+                if (r.totalIn || r.totalOut) log(`  ${r.sheet}: masuk ${r.totalIn}, keluar ${r.totalOut}, saldo akhir ${r.endBalance}`);
+                if (r.negative.length) log(`  PERINGATAN saldo negatif di "${r.sheet}" mulai ${r.negative[0]} (${r.negative.length} hari). Periksa Saldo Awal / pemasukan.`, 'warn');
+            }
+            const out = await wb.xlsx.writeBuffer();
+            const a = el('a', { href: URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })), download: `CSCK-5_${start}_${end}.xlsx` });
+            document.body.append(a); a.click(); a.remove();
+            log(`Selesai! File CSCK-5_${start}_${end}.xlsx diunduh.`, 'highlight');
+        } catch (e) { log(`ERROR: ${e.message}`, 'error'); }
+    });
+</script>
+</body>
+</html>
