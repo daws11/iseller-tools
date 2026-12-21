@@ -67,6 +67,9 @@ const border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { styl
 function addTemplateSheet(wb, name, hdr) {
     const ws = wb.addWorksheet(name);
     ws.getCell(`A${Math.max(hdr - 1, 1)}`).value = hdr > 2 ? 'JUDUL FORMULIR' : null;
+    if (hdr > 4) {
+        [['Nama Perusahaan   :', 'LAMA'], ['NPPBKC             :', null], ['NPWP               :', null], ['Alamat Perusahaan :', null]].forEach(([l, v], i) => { ws.getCell(i + 1, 1).value = l; ws.getCell(i + 1, 2).value = v; });
+    }
     if (hdr > 4) { ws.getCell(`F${hdr - 4}`).value = 'Merek :'; ws.getCell(`G${hdr - 4}`).value = 'Bintang'; ws.getCell(`F${hdr - 3}`).value = 'Isi :'; ws.getCell(`G${hdr - 3}`).value = '620 ml'; }
     ['Tanggal', 'Deskripsi', 'Nama Pemasok', 'Pemasukan (+)', 'Pengeluaran (-)', 'Saldo', 'Keterangan'].forEach((t, i) => { ws.getCell(hdr, i + 1).value = t; });
     ws.getCell(hdr + 1, 4).value = 'Kemasan / Botol';
@@ -84,6 +87,7 @@ function addTemplateSheet(wb, name, hdr) {
     addTemplateSheet(wb, 'Tanpa Blok Atas', 1);
     const plan = {
         start: '2026-01-01', end: '2026-01-05',
+        company: { nama: 'PT Contoh', nppbkc: 'NPPBKC-123', npwp: '00.000.000.0-000.000', alamat: '' },
         sheets: {
             'Beer Bintang Large': { saldoAwal: 10, purchases: { '2026-01-03': { qty: 24, vendors: ['PT A', 'PT B'] } }, sales: { '2026-01-01': 4, '2026-01-02': 4, '2026-01-04': 20 } },
             'Tanpa Blok Atas': { saldoAwal: 0, purchases: {}, sales: {} }
@@ -101,6 +105,11 @@ function addTemplateSheet(wb, name, hdr) {
     await back.xlsx.load(await wb.xlsx.writeBuffer());
     const ws = back.getWorksheet('Beer Bintang Large'), first = 8;
     const day = r => ws.getCell(r, 1).value.toISOString().slice(0, 10);
+    assert.equal(ws.getCell('B1').value, 'PT Contoh');                // identitas ditulis ke sebelah label
+    assert.equal(ws.getCell('B2').value, 'NPPBKC-123');
+    assert.equal(ws.getCell('B3').value, '00.000.000.0-000.000');
+    assert.equal(ws.getCell('B4').value, null);                       // field kosong tidak menulis apa pun
+    assert.equal(back.getWorksheet('Tanpa Blok Atas').getCell('B1').value, 'Deskripsi'); // header di baris 1: tidak ada blok atas, judul kolom tidak tertimpa identitas
     assert.equal(ws.getCell('A6').value, 'Tanggal');                  // header tidak tersentuh
     assert.equal(ws.getCell('G2').value, 'Bintang');
     assert.equal(day(first), '2025-12-31');                           // saldo awal = sehari sebelum periode
@@ -131,6 +140,11 @@ function addTemplateSheet(wb, name, hdr) {
     assert.equal(ws2.getCell('B3').value, 'Saldo Awal');
     assert.equal(ws2.getCell('A4').value.toISOString().slice(0, 10), '2026-01-01');
 
+    const wbC = new ExcelJS.Workbook(); const wsC = addTemplateSheet(wbC, 'C', 6);
+    assert.equal(C.applyCompany(wsC, { nama: '', npwp: 'N1' }), 1);
+    assert.equal(wsC.getCell('B1').value, 'LAMA');                    // nama kosong -> isi lama dipertahankan
+    assert.equal(wsC.getCell('B3').value, 'N1');
+
     // saldo negatif terdeteksi
     const wb2 = new ExcelJS.Workbook(); addTemplateSheet(wb2, 'X', 6);
     const neg = C.fillSheet(wb2.getWorksheet('X'), { start: '2026-01-01', end: '2026-01-03', saldoAwal: 1, purchases: {}, sales: { '2026-01-02': 5 } });
@@ -139,6 +153,21 @@ function addTemplateSheet(wb, name, hdr) {
     // sheet tanpa header -> pesan jelas
     const wb3 = new ExcelJS.Workbook(); wb3.addWorksheet('Kosong');
     assert.throws(() => C.fillSheet(wb3.getWorksheet('Kosong'), { start: '2026-01-01', end: '2026-01-02' }), /header "Tanggal" tidak ditemukan/);
+
+    // ---- template bawaan (csck-template.xlsx) harus tetap bersih: tanpa identitas & data stok ----
+    const tpl = new ExcelJS.Workbook();
+    await tpl.xlsx.readFile(require('node:path').join(__dirname, '..', 'csck-template.xlsx'));
+    assert.ok(tpl.worksheets.length >= 1);
+    for (const sh of tpl.worksheets) {
+        const info = C.readSheetInfo(sh), first = info.hdrRow + 2;
+        assert.ok(info.hdrRow, `${sh.name}: header tidak ditemukan`);
+        assert.ok(info.supplier, `${sh.name}: pemasok bawaan kosong`);
+        for (let r = 1; r < info.hdrRow; r++) {                      // sel identitas kosong
+            if (/^(nama perusahaan|nppbkc|npwp|alamat)/i.test(String(sh.getCell(r, 1).value || '').trim())) assert.equal(sh.getCell(r, 2).value, null, `${sh.name}: identitas terisi`);
+        }
+        assert.ok(sh.rowCount <= first + 1, `${sh.name}: ada baris data lama (${sh.rowCount} baris)`);
+        for (let r = first; r <= first + 1; r++) for (const c of [1, 4, 5, 6]) assert.equal(sh.getCell(r, c).value, null, `${sh.name}: sel data terisi`);
+    }
 
     console.log('csck-core: semua cek lolos');
 })().catch(e => { console.error('GAGAL:', e); process.exit(1); });

@@ -26,12 +26,22 @@
         <a href="index.html" class="text-xs text-indigo-100 underline">Cek Penjualan</a>
     </div>
 
-    <!-- 1. Template -->
+    <!-- 1. Template + identitas -->
     <section class="bg-white rounded-xl shadow p-5">
-        <h2 class="font-semibold text-gray-700 mb-2">1. Template CSCK-5</h2>
-        <p class="text-xs text-gray-500 mb-2">Unggah file template (.xlsx) Anda. File diproses di browser ini saja dan tidak dikirim ke server.</p>
-        <input type="file" id="templateFile" accept=".xlsx" class="text-sm">
-        <p id="templateInfo" class="text-xs text-gray-500 mt-2"></p>
+        <h2 class="font-semibold text-gray-700 mb-2">1. Template &amp; identitas perusahaan</h2>
+        <p id="templateInfo" class="text-xs text-gray-500">Memuat template bawaan...</p>
+        <details class="mt-2 text-xs text-gray-500">
+            <summary class="cursor-pointer">Pakai template lain (opsional)</summary>
+            <p class="my-2">Unggah file .xlsx dengan tata letak yang sama. File diproses di browser ini saja dan tidak dikirim ke server.</p>
+            <input type="file" id="templateFile" accept=".xlsx" class="text-sm">
+        </details>
+        <p class="text-xs text-gray-500 mt-4 mb-2">Identitas perusahaan ditulis ke blok atas setiap sheet. Diisi sekali, disimpan di browser ini saja (tidak dikirim ke server).</p>
+        <div class="grid md:grid-cols-2 gap-2">
+            <input type="text" id="coNama" placeholder="Nama Perusahaan" autocomplete="organization" class="block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+            <input type="text" id="coNppbkc" placeholder="NPPBKC" autocomplete="off" class="block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+            <input type="text" id="coNpwp" placeholder="NPWP" autocomplete="off" class="block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+            <input type="text" id="coAlamat" placeholder="Alamat Perusahaan" autocomplete="street-address" class="block w-full rounded-md border border-gray-300 bg-gray-50 p-2 text-sm">
+        </div>
     </section>
 
     <!-- 2. Periode + akses -->
@@ -80,7 +90,7 @@
     </section>
 
     <section class="bg-gray-900 rounded-xl shadow p-4">
-        <div id="logArea" class="log-area text-green-400 font-mono text-xs overflow-y-auto h-72 whitespace-pre-wrap leading-tight">Unggah template, isi periode dan akses, lalu klik Ambil Data.</div>
+        <div id="logArea" class="log-area text-green-400 font-mono text-xs overflow-y-auto h-72 whitespace-pre-wrap leading-tight">Isi identitas perusahaan, periode, dan akses, lalu klik Ambil Data.</div>
     </section>
 </div>
 
@@ -129,20 +139,44 @@
     })();
 
     // ---------- 1. template ----------
+    async function useTemplate(buf, label, bundled) {
+        const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf.slice());
+        const infos = wb.worksheets.map(CSCK.readSheetInfo);
+        const bad = infos.filter(i => !i.hdrRow).map(i => i.name);
+        if (bad.length) throw new Error(`Sheet tanpa baris header "Tanggal": ${bad.join(', ')}`);
+        S.templateBuf = buf; S.infos = infos; S.bundled = bundled;
+        $('templateInfo').textContent = `${label}: ${infos.length} sheet (${infos.map(i => i.name).join(', ')})`;
+        renderSheetTable(); $('mapSection').classList.remove('hidden'); $('btnBuild').disabled = false;
+        log(`${label} dimuat: ${infos.length} sheet.`, 'highlight');
+    }
+
+    // ExcelJS macet di browser bila diberi ArrayBuffer mentah, jadi selalu Uint8Array.
     $('templateFile').addEventListener('change', async e => {
         const f = e.target.files[0]; if (!f) return;
-        try {
-            const buf = new Uint8Array(await f.arrayBuffer()); // ExcelJS macet di browser bila diberi ArrayBuffer mentah
-            const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf.slice());
-            const infos = wb.worksheets.map(CSCK.readSheetInfo);
-            const bad = infos.filter(i => !i.hdrRow).map(i => i.name);
-            if (bad.length) throw new Error(`Sheet tanpa baris header "Tanggal": ${bad.join(', ')}`);
-            S.templateBuf = buf; S.infos = infos;
-            $('templateInfo').textContent = `${infos.length} sheet terbaca: ${infos.map(i => i.name).join(', ')}`;
-            renderSheetTable(); $('mapSection').classList.remove('hidden'); $('btnBuild').disabled = false;
-            log(`Template dimuat: ${infos.length} sheet.`, 'highlight');
-        } catch (err) { S.templateBuf = null; $('templateInfo').textContent = ''; log(`Template tidak bisa dibaca: ${err.message}`, 'error'); }
+        try { await useTemplate(new Uint8Array(await f.arrayBuffer()), 'Template unggahan', false); }
+        catch (err) { log(`Template tidak bisa dibaca: ${err.message}`, 'error'); }
     });
+
+    // Template bawaan (csck-template.xlsx): salinan template CSCK-5 tanpa data stok & identitas perusahaan.
+    (async function loadBundledTemplate() {
+        try {
+            const r = await fetch('csck-template.xlsx');
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            await useTemplate(new Uint8Array(await r.arrayBuffer()), 'Template bawaan', true);
+        } catch (err) {
+            $('templateInfo').textContent = 'Template bawaan tidak bisa dimuat. Buka halaman lewat server web, atau pakai template lain di bawah.';
+            log(`Template bawaan gagal: ${err.message}`, 'error');
+        }
+    })();
+
+    // ---------- identitas perusahaan (disimpan di browser ini saja) ----------
+    const CO_KEY = 'csck-company-v1';
+    const CO_FIELDS = { nama: ['coNama', 'Nama Perusahaan'], nppbkc: ['coNppbkc', 'NPPBKC'], npwp: ['coNpwp', 'NPWP'], alamat: ['coAlamat', 'Alamat Perusahaan'] };
+    const readCompany = () => Object.fromEntries(Object.entries(CO_FIELDS).map(([k, [id]]) => [k, $(id).value.trim()]));
+    try { const saved = JSON.parse(localStorage.getItem(CO_KEY)) || {}; for (const [k, [id]] of Object.entries(CO_FIELDS)) $(id).value = saved[k] || ''; } catch (_) { /* belum ada */ }
+    Object.values(CO_FIELDS).forEach(([id]) => $(id).addEventListener('input', () => {
+        try { localStorage.setItem(CO_KEY, JSON.stringify(readCompany())); } catch (_) { /* penyimpanan dimatikan: abaikan */ }
+    }));
 
     function renderSheetTable() {
         const saved = loadSaved();
@@ -252,7 +286,7 @@
     }
 
     $('btnFetch').addEventListener('click', async () => {
-        if (!S.templateBuf) return log('Unggah template dulu.', 'error');
+        if (!S.templateBuf) return log('Template belum dimuat.', 'error');
         const start = $('startDate').value, end = $('endDate').value;
         if (!start || !end || start > end) return log('Periode tidak valid.', 'error');
         const wantTs = $('tsEmail').value.trim() && $('tsPassword').value, wantIs = $('isClientId').value.trim() && $('isClientSecret').value && $('isStoreUrl').value.trim();
@@ -301,7 +335,10 @@
             if (!S.tspoon) log('Data tspoonlab belum diambil: kolom Pemasukan akan kosong.', 'warn');
             if (!S.sales) log('Data iSeller belum diambil: kolom Pengeluaran akan kosong.', 'warn');
 
-            const plan = { start, end, sheets: {} }, prev = loadSaved(), saved = { sku: { ...prev.sku }, art: { ...prev.art } };
+            const company = readCompany();
+            const emptyCo = Object.entries(company).filter(([, v]) => !v).map(([k]) => CO_FIELDS[k][1]);
+            if (S.bundled && emptyCo.length) throw new Error(`Isi identitas perusahaan dulu: ${emptyCo.join(', ')}.`);
+            const plan = { start, end, company, sheets: {} }, prev = loadSaved(), saved = { sku: { ...prev.sku }, art: { ...prev.art } };
             for (const info of S.infos) {
                 const r = S.rows[info.name];
                 let spec;

@@ -293,10 +293,27 @@
         return { sheet: ws.name, rows: days.length, totalIn, totalOut, endBalance: bal, negative };
     }
 
-    // plan: { start, end, sheets: { [name]: { saldoAwal, purchases, sales } } }
+    // Identitas perusahaan ditulis ke sel nilai (kolom B) di sebelah label kolom A pada blok atas sheet.
+    // Field kosong tidak menimpa isi yang sudah ada. Return: jumlah sel yang ditulis.
+    const COMPANY_LABELS = [['nama perusahaan', 'nama'], ['nppbkc', 'nppbkc'], ['npwp', 'npwp'], ['alamat', 'alamat']];
+    function applyCompany(ws, company) {
+        const hdr = findHeaderRow(ws);
+        if (!hdr || !company) return 0;
+        let n = 0;
+        for (let r = 1; r < hdr; r++) {
+            const label = cellText(ws.getCell(r, 1).value).trim().toLowerCase();
+            const hit = COMPANY_LABELS.find(([prefix]) => label.startsWith(prefix));
+            const value = hit && String(company[hit[1]] || '').trim();
+            if (value) { ws.getCell(r, 2).value = value; n++; }
+        }
+        return n;
+    }
+
+    // plan: { start, end, company?, sheets: { [name]: { saldoAwal, purchases, sales } } }
     function fillWorkbook(wb, plan) {
         const reports = [];
         for (const ws of wb.worksheets) {
+            applyCompany(ws, plan.company);
             const p = plan.sheets[ws.name] || {};
             reports.push(fillSheet(ws, { start: plan.start, end: plan.end, saldoAwal: p.saldoAwal, purchases: p.purchases, sales: p.sales }));
         }
@@ -309,6 +326,6 @@
         collectReceipts, summarizeArticles, purchasesForSheet,
         itemSkus, addSale, parseSkuSpec, salesForSheet,
         tokens, matchScore, bestSheet,
-        findHeaderRow, readSheetInfo, fillSheet, fillWorkbook, round4
+        findHeaderRow, readSheetInfo, applyCompany, fillSheet, fillWorkbook, round4
     };
 });
